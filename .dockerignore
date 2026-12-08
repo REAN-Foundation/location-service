@@ -1,0 +1,12 @@
+.git
+.github
+.vscode
+.env
+.env.*
+node_modules
+dist
+bruno
+postman
+serverless.yml
+.serverless
+*.log
