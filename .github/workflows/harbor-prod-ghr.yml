@@ -6,14 +6,19 @@ name: Harbor-PROD-GHR
 on:
   push:
     branches:
-      - 'deploy-as-prod'
+      - deploy-as-prod
   workflow_dispatch:
+
+concurrency:
+  group: harbor-prod-ghr-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   Build-Push-Harbor:
+    # Manual runs are limited to deploy-as-prod, so only that code gets an sb.deploy-as-prod_ tag
     if: github.ref == 'refs/heads/deploy-as-prod'
     environment: sb-prod
-    runs-on: [self-hosted, linux, x64, rean-dev-runner]
+    runs-on: [self-hosted, linux, x64, rean-prod-runner]
 
     steps:
       - name: Checkout
@@ -23,35 +28,34 @@ jobs:
         id: vars
         shell: bash
         run: |
-          echo "branch=$(echo ${GITHUB_REF#refs/heads/} | sed 's/\//-/g')" >> "$GITHUB_OUTPUT"
-          echo "sha_short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-          echo "repo_name=$(echo "$GITHUB_REPOSITORY" | awk -F / '{print $2}')" >> "$GITHUB_OUTPUT"
+          # ArgoCD Image Updater (prod) filter: ^sb\.deploy-as-prod_[a-f0-9]{7}$
+          echo "tag=sb.deploy-as-prod_${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
 
-      - name: Display build variables
+      - name: Print branch details
         run: |
-          echo "Branch: ${{ steps.vars.outputs.branch }}"
-          echo "SHA: ${{ steps.vars.outputs.sha_short }}"
-          echo "Repository: ${{ steps.vars.outputs.repo_name }}"
+          echo "Branch: ${GITHUB_REF_NAME}"
+          echo "Tag: ${{ steps.vars.outputs.tag }}"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        id: buildx
+        uses: docker/setup-buildx-action@v3 # NOSONAR
 
-      - name: Login to Harbor
-        uses: docker/login-action@v3
+      - name: Login to Harbor (prod)
+        uses: docker/login-action@v3 # NOSONAR
         with:
           registry: registry.reanfoundation.org
-          username: ${{ secrets.GHR_HARBOR_USERNAME }}
-          password: ${{ secrets.GHR_HARBOR_PASSWORD }}
+          username: ${{ secrets.GHR_PROD_HARBOR_USERNAME }}
+          password: ${{ secrets.GHR_PROD_HARBOR_PASSWORD }}
 
-      - name: Build and push directly to Harbor
+      - name: Build and push image to Harbor
         id: docker_build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v6 # NOSONAR
         with:
           context: ./
           file: ./Dockerfile
+          builder: ${{ steps.buildx.outputs.name }}
           push: true
-          tags: |
-            registry.reanfoundation.org/rean-prod/location-service-prod:sb.${{ steps.vars.outputs.branch }}_${{ steps.vars.outputs.sha_short }}
+          tags: registry.reanfoundation.org/rean-prod/location-service-prod:${{ steps.vars.outputs.tag }}
 
       - name: Image digest
         run: echo "${{ steps.docker_build.outputs.digest }}"
